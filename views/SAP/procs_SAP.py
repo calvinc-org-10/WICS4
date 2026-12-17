@@ -15,11 +15,11 @@ from flask_login import login_required, current_user
 
 from datetime import date
 
-from openpyxl import load_workbook
+# from openpyxl import load_workbook
 
 from calvincTools.utils import (
     calvindate, 
-    ExcelWorkbook_fileext,
+    cExcelFile, ExcelWorkbook_fileext,
     checkTemplate_and_render,
     coerce_date,
     )

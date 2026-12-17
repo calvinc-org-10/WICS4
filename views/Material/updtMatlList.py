@@ -1,3 +1,4 @@
+from typing import Dict
 import uuid, os, re as regex, ast
 from enum import Enum
 
@@ -13,13 +14,13 @@ from flask_wtf import FlaskForm
 from sqlalchemy import text, inspect
 from sqlalchemy.sql import select
 
-from openpyxl import load_workbook
+# from openpyxl import load_workbook
 
 # from async_tasks import huey
 
 from calvincTools.utils import (
     checkTemplate_and_render,
-    ExcelWorkbook_fileext,
+    cExcelFile, SprdsheetFldDescriptor, svfromws_errorRecord, ExcelWorkbook_fileext,
     )
 
 from database import (app_db,)
@@ -155,8 +156,59 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
     
     app_db.session.query(tmpMaterialListUpdate).delete(synchronize_session=False)
     app_db.session.commit()
+
+    SSFD = SprdsheetFldDescriptor
+    fld_definitions:Dict[str, SprdsheetFldDescriptor] = {
+        'Material': SSFD(
+            ModelFldName='Material',
+            ),
+        'Plant': SSFD(
+            ModelFldName='Plant',
+            ),
+        'Material description': SSFD(
+            ModelFldName='Description',
+            ),
+        'Material type': SSFD(
+            ModelFldName='SAPMaterialType',
+            ),
+        'Material Group': SSFD(
+            ModelFldName='SAPMaterialGroup',
+            ),
+        'Manufact.': SSFD(
+            ModelFldName='SAPManuf',
+            ),
+        'MPN': SSFD(
+            ModelFldName='SAPMPN',
+            ),
+        'ABC': SSFD(
+            ModelFldName='SAPABC',
+            ),
+        'Price': SSFD(
+            ModelFldName='Price',
+            ),
+        'Price unit': SSFD(
+            ModelFldName='PriceUnit',
+            ),
+        'Currency': SSFD(
+            ModelFldName='Currency',
+            ),
+        }
+    # some columns may have alternative names in the spreadsheet
+    fld_definitions['Plnt'] = fld_definitions['Plant']
+    fld_definitions['MTyp'] = fld_definitions['Material type']
+    fld_definitions['Matl Group'] = fld_definitions['Material Group']
+    fld_definitions['Standard price'] = fld_definitions['Price']
+    fld_definitions['per'] = fld_definitions['Price unit']
+    # end Mapping of spreadsheet column headers to model field names using SprdsheetFldDescriptor
     
+    # Required columns in the spreadsheet: 'Material' and 'Plant'
+    required_columns = ['Material', 'Plant']
+    
+    wb = cExcelFile().load_from_file(fName)
     wb = load_workbook(filename=fName, read_only=True)
+    
+    
+    
     ws = wb.active
     assert ws is not None, "Error: Spreadsheet appears to be blank. Please fix this and try again."
     SAPcolmnNames = ws[1]
