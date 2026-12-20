@@ -22,8 +22,9 @@ from calvincTools.utils import (
     checkTemplate_and_render,
     cExcelFile, SprdsheetFldDescriptor, svfromws_errorRecord, ExcelWorkbook_fileext,
     )
+from calvincTools import calvincTools
 
-from database import (app_db,)
+from database import (app_db, )
 from models import (
     tmpMaterialListUpdate, SAPPlants_org,
     async_comm
@@ -143,6 +144,24 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
         statecode = 'rdng-sprsht',
         statetext = 'Reading Spreadsheet',
         )
+    
+    def progress_callback(row_num, numrows):
+            statetext = f'Reading Spreadsheet ... record {nRows} of {numrows}<br><progress max="{numrows}" value="{nRows}"></progress>',
+            async_comm.set_async_comm_state(
+                reqid,
+                statecode = 'rdng-sprsht',
+                statetext = statetext,
+                result = 'IN-PROGRESS',
+                )
+    def validation_callback(row_num, col_name, err_msg):
+        statetext = f'Validation error in row {row_num}, column {col_name}: {err_msg}'
+        async_comm.set_async_comm_state(
+            reqid,
+            statecode = 'fatalerr',
+            statetext = statetext,
+            result = 'FAIL - validation error',
+            )
+        raise FatalUploadError(statetext)
 
     if len(fName)<1 or not os.path.exists(fName):
         statetext = f'Spreadsheet file {fName} not found. Please try again.'
@@ -204,9 +223,33 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
     # Required columns in the spreadsheet: 'Material' and 'Plant'
     required_columns = ['Material', 'Plant']
     
+    # clean this up later ...
     wb = cExcelFile().load_from_file(fName)
-    wb = load_workbook(filename=fName, read_only=True)
+    if wb is None:
+        statetext = 'Failed to load spreadsheet.'
+        async_comm.set_async_comm_state(
+            reqid,
+            statecode = 'fatalerr',
+            statetext = statetext,
+            result = 'FAIL - file not found',
+            )
+        raise FatalUploadError(statetext)
+    ws = wb.active
+    assert ws is not None, "Error: Spreadsheet appears to be blank. Please fix this and try again."
+    numrows = ws.max_row
     
+# RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE
+    imprt_errs = wb.save_to_SQLAlchemyModel(
+        ssnmaker=calvincTools.app_sessionmaker,
+        WksheetName=None,       # active wksht
+        TargetModel=tmpMaterialListUpdate,
+        progress_interval=min(100, max(1, numrows//10)),
+        SprdsheetFlds=fld_definitions,
+        required_columns=required_columns,
+        progress_callback=progress_callback,
+        validation_callback=None,
+    )
+    # wb = load_workbook(filename=fName, read_only=True)
     
     
     ws = wb.active
@@ -258,6 +301,7 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
                 statetext = f'Reading Spreadsheet ... record {nRows} of {numrows}<br><progress max="{numrows}" value="{nRows}"></progress>',
                 )
 
+# RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE
         if row[SAPcol['Material']]==None: MatNum = ''
         else: MatNum = row[SAPcol['Material']]
         validTmpRec = False
@@ -319,6 +363,11 @@ def proc_MatlListSAPSprsheet_02_identifyexistingMaterial(reqid):
         statecode = 'get-matl-link',
         statetext = f'Finding SAP MM60 Materials already in WICS Material List',
         )
+    # update org_id from Plant column in the temporary material list
+    UpdateOrgIDSQL = 'UPDATE WICS_tmpmateriallistupdate SET org_id = (SELECT org_id FROM WICS_plant WHERE WICS_plant.Plant = WICS_tmpmateriallistupdate.Plant)'
+    app_db.session.execute(text(UpdateOrgIDSQL))
+    app_db.session.commit()
+    
     UpdMaterialLinkSQL = 'UPDATE WICS_tmpmateriallistupdate, (select id, org_id, Material from WICS_materiallist) as MasterMaterials'
     UpdMaterialLinkSQL += ' set WICS_tmpmateriallistupdate.MaterialLink_id = MasterMaterials.id, '
     UpdMaterialLinkSQL += "     WICS_tmpmateriallistupdate.recStatus = 'FOUND' "
