@@ -146,7 +146,7 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
         )
     
     def progress_callback(row_num, numrows):
-            statetext = f'Reading Spreadsheet ... record {nRows} of {numrows}<br><progress max="{numrows}" value="{nRows}"></progress>',
+            statetext = f'Reading Spreadsheet ... record {row_num} of {numrows}<br><progress max="{numrows}" value="{row_num}"></progress>',
             async_comm.set_async_comm_state(
                 reqid,
                 statecode = 'rdng-sprsht',
@@ -165,7 +165,7 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
                 svfromws_errorRecord(
                     error_level=logging.ERROR,
                     error_type='err-MatlNum',
-                    error_text=f'error: {MatNum!a} is an unusable part number. It contains invalid characters and cannot be added to WICS',
+                    error_message=f'error: {MatNum!a} is an unusable part number. It contains invalid characters and cannot be added to WICS',
 
                 )
                 )
@@ -266,7 +266,7 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
         SprdsheetFlds=fld_definitions,
         required_columns=required_columns,
         progress_callback=progress_callback,
-        validation_callback=None,
+        validation_callback=validation_callback,
     )
 
     fatal_errors = [err for err in imprt_errs if err.error_level == logging.FATAL]
