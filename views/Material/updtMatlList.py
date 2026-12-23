@@ -153,15 +153,10 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
                 statetext = statetext,
                 result = 'IN-PROGRESS',
                 )
-    def validation_callback(row_num, col_name, err_msg):
-        statetext = f'Validation error in row {row_num}, column {col_name}: {err_msg}'
-        async_comm.set_async_comm_state(
-            reqid,
-            statecode = 'fatalerr',
-            statetext = statetext,
-            result = 'FAIL - validation error',
-            )
-        raise FatalUploadError(statetext)
+    def validation_callback(record_data):
+        validationErrors = []
+        return validationErrors
+
 
     if len(fName)<1 or not os.path.exists(fName):
         statetext = f'Spreadsheet file {fName} not found. Please try again.'
@@ -251,6 +246,15 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
     )
     # wb = load_workbook(filename=fName, read_only=True)
     
+    # statetext = f'Validation error in row {row_num}, column {col_name}: {err_msg}'
+    # async_comm.set_async_comm_state(
+    #     reqid,
+    #     statecode = 'fatalerr',
+    #     statetext = statetext,
+    #     result = 'FAIL - validation error',
+    #     )
+    # raise FatalUploadError(statetext)
+
     
     ws = wb.active
     assert ws is not None, "Error: Spreadsheet appears to be blank. Please fix this and try again."
