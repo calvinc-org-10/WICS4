@@ -20,7 +20,7 @@ from sqlalchemy.sql import select
 
 from calvincTools.utils import (
     checkTemplate_and_render,
-    cExcelFile, SprdsheetFldDescriptor, svfromws_errorRecord, ExcelWorkbook_fileext,
+    cExcelFile, SprdsheetFldDescriptor, svfromws_errorRecord, logging, ExcelWorkbook_fileext,
     )
 from calvincTools import calvincTools
 
@@ -153,8 +153,33 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
                 statetext = statetext,
                 result = 'IN-PROGRESS',
                 )
-    def validation_callback(record_data):
+    def validation_callback(record_data):       #TODO: add to validation inputs to svfromws_errorRecord
+        if record_data['Material']==None: MatNum = ''
+        else: MatNum = record_data['Material']
+
         validationErrors = []
+
+        if regex.match(".*[\n\t\xA0].*",str(MatNum)):
+            ## refuse to work with special chars embedded in the MatNum
+            validationErrors.append(
+                svfromws_errorRecord(
+                    error_level=logging.ERROR,
+                    error_type='err-MatlNum',
+                    error_text=f'error: {MatNum!a} is an unusable part number. It contains invalid characters and cannot be added to WICS',
+
+                )
+                )
+        # elif len(str(MatNum)):
+            # this is done at the beginning of proc_MatlListSAPSprsheet_02_identifyexistingMaterial
+            # this code simply preserved JIC we need it again
+            # # look up the organization associated with the SAP plant
+            # plant_col = SAPcol['Plant']
+            # if plant_col is not None:
+            #     org_row = SAPPlants_org.query.filter_by(SAPPlant=record_data['Plant']).first()
+            #     if org_row is not None:
+            #         newrec.org = org_row.org
+        # endif invalid Material
+
         return validationErrors
 
 
@@ -233,7 +258,6 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
     assert ws is not None, "Error: Spreadsheet appears to be blank. Please fix this and try again."
     numrows = ws.max_row
     
-# RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE
     imprt_errs = wb.save_to_SQLAlchemyModel(
         ssnmaker=calvincTools.app_sessionmaker,
         WksheetName=None,       # active wksht
@@ -244,97 +268,23 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
         progress_callback=progress_callback,
         validation_callback=None,
     )
-    # wb = load_workbook(filename=fName, read_only=True)
-    
-    # statetext = f'Validation error in row {row_num}, column {col_name}: {err_msg}'
-    # async_comm.set_async_comm_state(
-    #     reqid,
-    #     statecode = 'fatalerr',
-    #     statetext = statetext,
-    #     result = 'FAIL - validation error',
-    #     )
-    # raise FatalUploadError(statetext)
 
-    
-    ws = wb.active
-    assert ws is not None, "Error: Spreadsheet appears to be blank. Please fix this and try again."
-    SAPcolmnNames = ws[1]
-    SAPcol:dict[str, int|None] = {'Plant':None,'Material': None}
-    SAP_SSName_TableName_map = {
-            'Material': 'Material',
-            'Material description': 'Description',
-            'Plant': 'Plant', 'Plnt': 'Plant',
-            'Material type': 'SAPMaterialType',  'MTyp': 'SAPMaterialType',
-            'Material Group': 'SAPMaterialGroup', 'Matl Group': 'SAPMaterialGroup',
-            'Manufact.': 'SAPManuf', 
-            'MPN': 'SAPMPN', 
-            'ABC': 'SAPABC', 
-            'Price': 'Price', 'Standard price': 'Price',
-            'Price unit': 'PriceUnit', 'per': 'PriceUnit',
-            'Currency':'Currency',
-            }
-    for col in SAPcolmnNames:
-        assert col.value is not None, f"Error: Blank column header found in spreadsheet at column {col.column}. Please fix this and try again."
-        assert col.column is not None, f"Error: Column with blank header has no column number. This shouldn't happen. Please check the spreadsheet and try again."
-        if col.value in SAP_SSName_TableName_map:
-            colval = str(col.value)
-            SAPcol[SAP_SSName_TableName_map[colval]] = col.column - 1
-    if (SAPcol['Material'] == None or SAPcol['Plant'] == None):
-        statetext = 'SAP Spreadsheet has bad header row. Plant and/or Material is missing.  See Calvin to fix this.'
+    fatal_errors = [err for err in imprt_errs if err.error_level == logging.FATAL]
+    if fatal_errors:
+        statetext = '\n'.join(str(err) for err in fatal_errors)
         async_comm.set_async_comm_state(
             reqid,
             statecode = 'fatalerr',
             statetext = statetext,
-            result = 'FAIL - bad spreadsheet',
+            result = 'FAIL - FATAL import errors',
             )
-
         wb.close()
         if cleanup_file and os.path.exists(fName):
             os.remove(fName)
         raise FatalUploadError(statetext)
-
-    numrows = ws.max_row
-    nRows = 0
-    reportEveryNRows = min(100, max(1, numrows//10))
-    for row in ws.iter_rows(min_row=2, values_only=True):
-        nRows += 1
-        if nRows % reportEveryNRows == 0:
-            async_comm.set_async_comm_state(
-                reqid,
-                statecode = 'rdng-sprsht',
-                statetext = f'Reading Spreadsheet ... record {nRows} of {numrows}<br><progress max="{numrows}" value="{nRows}"></progress>',
-                )
-
-# RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE RESTART HERE
-        if row[SAPcol['Material']]==None: MatNum = ''
-        else: MatNum = row[SAPcol['Material']]
-        validTmpRec = False
-        ## create a blank tmpMaterialListUpdate record,
-        newrec = tmpMaterialListUpdate()
-        if regex.match(".*[\n\t\xA0].*",str(MatNum)):
-            validTmpRec = True
-            ## refuse to work with special chars embedded in the MatNum
-            newrec.recStatus = 'err-MatlNum'
-            newrec.errmsg = f'error: {MatNum!a} is an unusable part number. It contains invalid characters and cannot be added to WICS'
-        elif len(str(MatNum)):
-            validTmpRec = True
-            plant_col = SAPcol['Plant']
-            if plant_col is not None:
-                org_row = SAPPlants_org.query.filter_by(SAPPlant=row[plant_col]).first()
-                if org_row is not None:
-                    newrec.org = org_row.org
-        # endif invalid Material
-        if validTmpRec:
-            ## populate by looping through SAPcol,
-            ## then save
-            for dbColName, ssColNum in SAPcol.items():
-                assert ssColNum is not None, f"Error: Column {dbColName} has no column number. This shouldn't happen. Please check the spreadsheet and try again."
-                setattr(newrec,dbColName,row[ssColNum])
-            
-            app_db.session.add(newrec)
-            app_db.session.commit()
-    # endfor
-
+    # wb = load_workbook(filename=fName, read_only=True)
+    
+### RESTART HERE RESTART HERE RESTART HERE
     wb.close()
     if cleanup_file and os.path.exists(fName):
         os.remove(fName)
