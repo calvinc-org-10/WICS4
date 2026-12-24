@@ -154,6 +154,15 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
                 result = 'IN-PROGRESS',
                 )
     def validation_callback(record_data):       #TODO: add to validation inputs to svfromws_errorRecord
+        if 'Material' not in record_data:
+# temp testing - REMOVE THIS CODE!!
+            breakpoint()
+            return [svfromws_errorRecord(
+                error_level=logging.ERROR,
+                error_type='err-MatlNum',
+                error_message='error: Material field is missing from the record.',
+            )]
+
         if record_data['Material']==None: MatNum = ''
         else: MatNum = record_data['Material']
 
@@ -200,6 +209,8 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
     fld_definitions:Dict[str, SprdsheetFldDescriptor] = {
         'Material': SSFD(
             ModelFldName='Material',
+            # add a validator to catch bad Material numbers (e.g., containing special characters)
+            # Validator=validation_callback,
             ),
         'Plant': SSFD(
             ModelFldName='Plant',
@@ -224,9 +235,11 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
             ),
         'Price': SSFD(
             ModelFldName='Price',
+            AllowedTypes=(float, int,),
             ),
         'Price unit': SSFD(
             ModelFldName='PriceUnit',
+            AllowedTypes=(int,),
             ),
         'Currency': SSFD(
             ModelFldName='Currency',
@@ -318,7 +331,7 @@ def proc_MatlListSAPSprsheet_02_identifyexistingMaterial(reqid):
         statetext = f'Finding SAP MM60 Materials already in WICS Material List',
         )
     # update org_id from Plant column in the temporary material list
-    UpdateOrgIDSQL = 'UPDATE WICS_tmpmateriallistupdate SET org_id = (SELECT org_id FROM WICS_plant WHERE WICS_plant.Plant = WICS_tmpmateriallistupdate.Plant)'
+    UpdateOrgIDSQL = 'UPDATE WICS_tmpmateriallistupdate SET org_id = (SELECT org_id FROM WICS_sapplants_org plantmap WHERE plantmap.SAPPlant = WICS_tmpmateriallistupdate.Plant)'
     app_db.session.execute(text(UpdateOrgIDSQL))
     app_db.session.commit()
     
