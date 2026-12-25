@@ -22,7 +22,6 @@ from calvincTools.utils import (
     checkTemplate_and_render,
     cExcelFile, SprdsheetFldDescriptor, svfromws_errorRecord, logging, ExcelWorkbook_fileext,
     )
-from calvincTools import calvincTools
 
 from database import (app_db, )
 from models import (
@@ -264,7 +263,7 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
     numrows = ws.max_row
     
     imprt_errs = wb.save_to_SQLAlchemyModel(
-        ssnmaker=calvincTools.app_sessionmaker,
+        ssnmaker=current_app.extensions['ctools'].app_sessionmaker,
         WksheetName=None,       # active wksht
         TargetModel=tmpMaterialListUpdate,
         progress_interval=min(100, max(1, numrows//10)),
