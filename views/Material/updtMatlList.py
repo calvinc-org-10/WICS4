@@ -2,6 +2,12 @@ from typing import Dict
 import uuid, os, re as regex, ast
 from enum import Enum
 
+import json
+from dataclasses import asdict
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+
+
 from flask import (
     current_app,
     session, 
@@ -23,7 +29,7 @@ from calvincTools.utils import (
     cExcelFile, SprdsheetFldDescriptor, svfromws_errorRecord, logging, ExcelWorkbook_fileext,
     )
 
-from database import (app_db, )
+from database import (app_db, app_sessionmaker, )
 from models import (
     tmpMaterialListUpdate, SAPPlants_org,
     async_comm
@@ -152,10 +158,7 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
                 statetext = statetext,
                 result = 'IN-PROGRESS',
                 )
-    def validation_callback(record_data):       #TODO: add to validation inputs to svfromws_errorRecord ??
-        #TODO: move this to a cleaner for Material
-        if record_data['Material']==None: MatNum = ''
-        else: MatNum = record_data['Material']
+    def Material_fldcleanup(MatNum, idx, row, modelField_to_spreadsheetColumn_map):
 
         validationErrors = []
 
@@ -169,17 +172,6 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
 
                 )
                 )
-        # elif len(str(MatNum)):
-            # this is done at the beginning of proc_MatlListSAPSprsheet_02_identifyexistingMaterial
-            # this code simply preserved JIC we need it again
-            # # look up the organization associated with the SAP plant
-            # plant_col = SAPcol['Plant']
-            # if plant_col is not None:
-            #     org_row = SAPPlants_org.query.filter_by(SAPPlant=record_data['Plant']).first()
-            #     if org_row is not None:
-            #         newrec.org = org_row.org
-        # endif invalid Material
-
         return validationErrors
 
 
@@ -201,7 +193,7 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
         'Material': SSFD(
             ModelFldName='Material',
             # add a validator to catch bad Material numbers (e.g., containing special characters)
-            # Validator=validation_callback,
+            CleanProc=Material_fldcleanup,
             ),
         'Plant': SSFD(
             ModelFldName='Plant',
@@ -263,14 +255,13 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
     numrows = ws.max_row
     
     imprt_errs = wb.save_to_SQLAlchemyModel(
-        ssnmaker=current_app.extensions['ctools'].app_sessionmaker,
+        ssnmaker=app_sessionmaker,
         WksheetName=None,       # active wksht
         TargetModel=tmpMaterialListUpdate,
         progress_interval=min(100, max(1, numrows//10)),
         SprdsheetFlds=fld_definitions,
         required_columns=required_columns,
         progress_callback=progress_callback,
-        validation_callback=validation_callback,
     )
 
     fatal_errors = [err for err in imprt_errs if err.error_level == logging.FATAL]
@@ -301,7 +292,7 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
             statecode = 'done-rdng-sprsht',
             statetext = f'Finished Reading Spreadsheet',
             )
-        return reqid
+        return imprt_errs
     else:
         statetext = f'Error: Something went wrong while reading the spreadsheet. Please check the spreadsheet and try again. Details: {statetext}'
         # async_comm.set_async_comm_state(
@@ -311,6 +302,8 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
         #     result = 'FAIL - error reading spreadsheet',
         #     )
         raise FatalUploadError(statetext)
+    # endif fatal_errors check
+    
 # proc_MatlListSAPSprsheet_01ReadSpreadsheet
 
 # @huey.context_task(thisapp.app_context())
@@ -584,6 +577,11 @@ def proc_MatlListSAPSprsheet_99_Cleanup(reqid):
     # delete the temporary table
     app_db.session.query(tmpMaterialListUpdate).delete(synchronize_session=False)
     app_db.session.commit()
+    
+    # delete the JSON error file if it exists
+    # jsonFileName = current_app.config.get('MISC_FILELOC', os.getcwd())+"UMLerrlist"+str(reqid)+".json"
+    # if os.path.exists(jsonFileName):
+    #     os.remove(jsonFileName)
 
 class PhaseEnum(Enum):
     INIT_UPL = "init-upl"
@@ -635,7 +633,29 @@ def fnUpdateMatlListfromSAP():
             else:
                 UMLSSName = proc_MatlListSAPSprsheet_00CopyUMLSpreadsheet(reqid)
             #endif use local copy
-            proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, UMLSSName, cleanup_file=not use_local_copy)
+            imprt_errs = proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, UMLSSName, cleanup_file=not use_local_copy)
+
+            # save import errors in a server-side location for later retrieval
+            svdir = current_app.config.get('MISC_FILELOC', os.getcwd())
+            os.makedirs(svdir, exist_ok=True)    
+            jsonFileName = svdir+"UMLerrlist"+str(reqid)+".json"
+
+            def json_value(value):
+                if isinstance(value, (datetime, date, time)):
+                    return value.isoformat()
+                if isinstance(value, (timedelta, Decimal)):
+                    return str(value)
+                raise TypeError(f"Cannot serialize {type(value).__name__}")
+
+            json_text = json.dumps(
+                [asdict(err) for err in imprt_errs],
+                default=json_value,
+                ensure_ascii=False,
+                indent=2,
+            )
+
+            with open(jsonFileName, "w", encoding="utf-8") as file:
+                file.write(json_text)
 
             acomm = async_comm.get_async_comm_state(reqid)    # something's very wrong if this doesn't exist
             acomm_dict = None if acomm is None else {c.key: getattr(acomm, c.key) for c in inspect(acomm).mapper.column_attrs}
@@ -673,9 +693,17 @@ def fnUpdateMatlListfromSAP():
         elif client_phaseEnum == PhaseEnum.WANT_RESULTS:
             proc_MatlListSAPSprsheet_99_FinalProc(reqid)
             # async_comm.delete_async_comm(mandatory_commit_key)
-            
-            stmt = select(tmpMaterialListUpdate).where(tmpMaterialListUpdate.recStatus.startswith('err'))
-            ImpErrList = app_db.session.execute(stmt).scalars().all()
+
+            # get the JSON error file if it exists
+            ImpErrList = {}         # assume no errors 
+            svdir = current_app.config.get('MISC_FILELOC', os.getcwd())
+            os.makedirs(svdir, exist_ok=True)    
+            jsonFileName = svdir+"UMLerrlist"+str(reqid)+".json"
+            if os.path.exists(jsonFileName):
+                with open(jsonFileName, "r", encoding="utf-8") as file:
+                     ImpErrList = json.load(file)
+
+
             stmt = select(tmpMaterialListUpdate).where(tmpMaterialListUpdate.recStatus=='ADD')
             AddedMatlsList = app_db.session.execute(stmt).scalars().all()
             stmt = select(tmpMaterialListUpdate).where(tmpMaterialListUpdate.recStatus.startswith('DEL'))

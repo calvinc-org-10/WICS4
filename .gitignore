@@ -4,6 +4,9 @@ app_secrets/
 templates/SQLhints.html
 templates/appNews.html
 
+#WICS4 temp files
+Files/
+
 # we don't need the huey db in the repo
 huey.db
 huey.db-shm

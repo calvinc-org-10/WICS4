@@ -7,6 +7,10 @@ from calvincTools.database import Repository
 ## MAIN DATABASE FILE
 app_db = SQLAlchemy()
 
+def app_sessionmaker(engine: Engine):
+    from flask import current_app
+    return current_app.extensions['ctools'].app_sessionmaker
+
 # #HUEY PROCESS STATUS DATABASE
 # huey_engine = create_engine(
 #     "sqlite:///huey.db",
