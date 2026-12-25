@@ -153,16 +153,8 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
                 statetext = statetext,
                 result = 'IN-PROGRESS',
                 )
-    def validation_callback(record_data):       #TODO: add to validation inputs to svfromws_errorRecord
-        if 'Material' not in record_data:
-# temp testing - REMOVE THIS CODE!!
-            breakpoint()
-            return [svfromws_errorRecord(
-                error_level=logging.ERROR,
-                error_type='err-MatlNum',
-                error_message='error: Material field is missing from the record.',
-            )]
-
+    def validation_callback(record_data):       #TODO: add to validation inputs to svfromws_errorRecord ??
+        #TODO: move this to a cleaner for Material
         if record_data['Material']==None: MatNum = ''
         else: MatNum = record_data['Material']
 
@@ -297,7 +289,6 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
         raise FatalUploadError(statetext)
     # wb = load_workbook(filename=fName, read_only=True)
     
-### RESTART HERE RESTART HERE RESTART HERE
     wb.close()
     if cleanup_file and os.path.exists(fName):
         os.remove(fName)
