@@ -12,7 +12,7 @@
 <ul>
     {% for err in ImpErrList %}
     <li>
-        <b>{{ err.errmsg }}</b>
+        <b>Row {{ err.row_number }}</b> - <span style="white-space: pre-line">{{ err.error_message }}</span>
     </li>
     {% else %}
         <li><b>None!</b></li>

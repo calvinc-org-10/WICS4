@@ -192,11 +192,13 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
     fld_definitions:Dict[str, SprdsheetFldDescriptor] = {
         'Material': SSFD(
             ModelFldName='Material',
+            RequiredFld=True,
             # add a validator to catch bad Material numbers (e.g., containing special characters)
             CleanProc=Material_fldcleanup,
             ),
         'Plant': SSFD(
             ModelFldName='Plant',
+            RequiredFld=True,
             ),
         'Material description': SSFD(
             ModelFldName='Description',
@@ -255,12 +257,11 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
     numrows = ws.max_row
     
     imprt_errs = wb.save_to_SQLAlchemyModel(
-        ssnmaker=app_sessionmaker,
+        ssnmaker=app_sessionmaker(),
         WksheetName=None,       # active wksht
         TargetModel=tmpMaterialListUpdate,
         progress_interval=min(100, max(1, numrows//10)),
         SprdsheetFlds=fld_definitions,
-        required_columns=required_columns,
         progress_callback=progress_callback,
     )
 
@@ -579,9 +580,9 @@ def proc_MatlListSAPSprsheet_99_Cleanup(reqid):
     app_db.session.commit()
     
     # delete the JSON error file if it exists
-    # jsonFileName = current_app.config.get('MISC_FILELOC', os.getcwd())+"UMLerrlist"+str(reqid)+".json"
-    # if os.path.exists(jsonFileName):
-    #     os.remove(jsonFileName)
+    jsonFileName = current_app.config.get('MISC_FILELOC', os.getcwd())+"UMLerrlist"+str(reqid)+".json"
+    if os.path.exists(jsonFileName):
+        os.remove(jsonFileName)
 
 class PhaseEnum(Enum):
     INIT_UPL = "init-upl"

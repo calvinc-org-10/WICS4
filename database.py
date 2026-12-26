@@ -7,7 +7,7 @@ from calvincTools.database import Repository
 ## MAIN DATABASE FILE
 app_db = SQLAlchemy()
 
-def app_sessionmaker(engine: Engine):
+def app_sessionmaker():
     from flask import current_app
     return current_app.extensions['ctools'].app_sessionmaker
 
