@@ -172,7 +172,7 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
 
                 )
                 )
-        return validationErrors
+        return validationErrors==[], MatNum if not validationErrors else None, validationErrors
 
 
     if len(fName)<1 or not os.path.exists(fName):
