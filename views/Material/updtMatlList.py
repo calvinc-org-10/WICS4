@@ -158,7 +158,7 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
                 statetext = statetext,
                 result = 'IN-PROGRESS',
                 )
-    def Material_fldcleanup(MatNum, idx, row, modelField_to_spreadsheetColumn_map):
+    def Material_fldcleanup(MatNum, row_number, idx, row, modelField_to_spreadsheetColumn_map):
 
         validationErrors = []
 
@@ -169,7 +169,8 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
                     error_level=logging.ERROR,
                     error_type='err-MatlNum',
                     error_message=f'error: {MatNum!a} is an unusable part number. It contains invalid characters and cannot be added to WICS',
-
+                    row_number=row_number,
+                    incoming_row=row,
                 )
                 )
         return validationErrors==[], MatNum if not validationErrors else None, validationErrors
