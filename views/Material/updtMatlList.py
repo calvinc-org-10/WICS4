@@ -257,7 +257,7 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
     assert ws is not None, "Error: Spreadsheet appears to be blank. Please fix this and try again."
     numrows = ws.max_row
     
-    imprt_errs = wb.save_to_SQLAlchemyModel(
+    ws_save_results = wb.save_to_SQLAlchemyModel(
         ssnmaker=app_sessionmaker(),
         WksheetName=None,       # active wksht
         TargetModel=tmpMaterialListUpdate,
@@ -265,6 +265,8 @@ def proc_MatlListSAPSprsheet_01ReadSpreadsheet(reqid, fName, cleanup_file=True):
         SprdsheetFlds=fld_definitions,
         progress_callback=progress_callback,
     )
+
+    imprt_errs = ws_save_results.errors
 
     fatal_errors = [err for err in imprt_errs if err.error_level == logging.FATAL]
     if fatal_errors:
