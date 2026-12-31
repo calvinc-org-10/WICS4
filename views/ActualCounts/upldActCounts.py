@@ -180,7 +180,7 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
 
     def validate_row(rowdict) -> List[svfromws_errorRecord]:
         # Implement any additional row validation logic here
-        # Return True if the row is valid, False otherwise
+        # Return the list of validation errors. An empty list indicates no errors.
         # check that either LocationOnly or CTD_QTY_Expr is present
         vldErr = []
         
@@ -192,68 +192,72 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
                 error_message='Either LocationOnly or CTD_QTY_Expr must be present',
                 ))
 
-# RSETARTHERERESTARTHERE        
+        # is there actually a valid org_id and Material combination?
+        org_id = rowdict.get('org_id')
+        matlnum = rowdict.get('Material')
         # is org_id given or Material unique if org_id is not provided
-        if not rowdict.get('org_id') and not rowdict.get('Material'):
+        if not matlnum:
             vldErr.append(svfromws_errorRecord(
                 error_level=logging.ERROR,
                 error_type="required-fld",
-                error_message='Either org_id must be given or Material must be unique',
+                error_message='Material must be given',
                 ))
-            # if no org given, check that Material unique.
-            if Sprsht_SSName_TableName_map['org_id'] not in SprshtcolmnMap:
-                spshtorg = None
-            else:
-                spshtorg = cleanupfld('org_id', row[SprshtcolmnMap['org_id']])['cleanval']
-            stmt = select(MaterialList).where(MaterialList.Material==matlnum)
-            matlorglist = app_db.session.execute(stmt).scalars().all()
-            MatlKount = len(matlorglist)
-            MatObj = None
-            err_already_handled = False
-            if MatlKount == 1:
-                MatObj = matlorglist[0]
-                spshtorg = MatObj.org_id
+            return vldErr
+        # endif not matlnum
+
+        stmt = select(MaterialList).where(MaterialList.Material==(matlnum or ''))
+        matlorglist = app_db.session.execute(stmt).scalars().all()
+        MatlKount = len(matlorglist)
+        MatObj = None
+        dborg = None
+        err_already_handled = False
+
+        if not org_id:
             if MatlKount > 1:
-                if spshtorg is None:
-                    resRec = UploadSAPResults(
-                        errState = 'error',
-                        errmsg = f"{matlnum} in multiple org_id's {tuple(matlorglist)}, but no org_id given",
-                        rowNum = SprshtRowNum
-                        )
-                    app_db.session.add(resRec)
-                    app_db.session.commit()
-                    nRowsErrors += 1
-                    err_already_handled = True
-                else:
-                    foundorg, foundrec = (rec.org_id, rec) if (rec := next((rec for rec in matlorglist if rec.org_id == spshtorg), None)) else (None, None)
-                    if foundrec is not None:
-                        MatObj = foundrec
-                    else:
-                        resRec = UploadSAPResults(
-                            errState = 'error',
-                            errmsg = f"{matlnum} in in multiple org_id's {tuple(rec.org_id for rec in matlorglist)}, but org_id given ({spshtorg}) is not one of them",
-                            rowNum = SprshtRowNum
-                            )
-                        app_db.session.add(resRec)
-                        app_db.session.commit()
-                        nRowsErrors += 1
-                        err_already_handled = True
-                    # endif foundrec is not None
-                #endif spshtorg is None
-            #endif MatKount > 1
-            
-            if MatObj is None:
-                if not err_already_handled:
-                    nRowsErrors += 1
-                    resRec = UploadSAPResults(
-                        errState = 'error',
-                        errmsg = f'either {matlnum} does not exist in MaterialList or incorrect org_id ({str(spshtorg)}) given',
-                        rowNum = SprshtRowNum
-                        )
-                    app_db.session.add(resRec)
-                    app_db.session.commit()
+                vldErr.append(svfromws_errorRecord(
+                    error_level=logging.ERROR,
+                    error_type="ambiguous-material",
+                    error_message=f"{matlnum} in multiple org_id's {tuple(rec.org_id for rec in matlorglist)}, but no org_id given",
+                    ))
+                err_already_handled = True
+            elif MatlKount < 1:
+                vldErr.append(svfromws_errorRecord(
+                    error_level=logging.ERROR,
+                    error_type="invalid-material",
+                    error_message=f'{matlnum} does not exist in MaterialList',
+                    ))
+                err_already_handled = True
+            else:    # MatlKount == 1
+                MatObj = matlorglist[0]
+                dborg = MatObj.org_id
+        else:
+            # is the given org_id valid for this material?
+            MatObj = next((rec for rec in matlorglist if rec.org_id == org_id), None)
+            if MatObj is not None:
+                dborg = MatObj.org_id
+            else:
+                vldErr.append(svfromws_errorRecord(
+                    error_level=logging.ERROR,
+                    error_type="invalid-org",
+                    error_message=f"{matlnum} not found in org_id ({org_id})",
+                    ))
+                err_already_handled = True
+        #endif org_id given or not
+        
+        if MatObj is None:
+            if not err_already_handled:
+                vldErr.append(svfromws_errorRecord(
+                    error_level=logging.ERROR,
+                    error_type="invalid-material",
+                    error_message=f'either {matlnum} does not exist in MaterialList or incorrect org_id ({str(org_id)}) given',
+                    ))
+            # endif not err_already_handled
+        # endif MatObj is None
+
+        # if we've made it here and vldErr is empty, validation succeeded
 
         return vldErr
+    # validate_row
 
     
     SSFD = SprdsheetFldDescriptor
