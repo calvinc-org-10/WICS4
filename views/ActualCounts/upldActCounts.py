@@ -67,7 +67,7 @@ def cleanupfld(val, row_num, val_idx, row, mdlFld_to_sprshtCol_map ):
             cleanval = val
         elif isinstance(val,int):
             usefld = True
-            cleanval = from_excel(val, epoch=CountSprshtDateEpoch)
+            cleanval = from_excel(val, epoch=WINDOWS_EPOCH)
         else:
             usefld = True
             cleanval = coerce_date(val)
@@ -185,12 +185,39 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
         vldErr = []
         
         # is one of LocationOnly or CTD_QTY_Expr present?
-        if not rowdict.get('LocationOnly') and not rowdict.get('CTD_QTY_Expr'):
+        LocationOnly = rowdict.get('LocationOnly')
+        CTD_QTY_Expr = rowdict.get('CTD_QTY_Expr')
+        if not LocationOnly and not CTD_QTY_Expr:
             vldErr.append(svfromws_errorRecord(
                 error_level=logging.ERROR,
                 error_type="required-fld",
                 error_message='Either LocationOnly or CTD_QTY_Expr must be present',
                 ))
+        # if not LocationOnly, CTD_QTY_Expr must be a valid quantity expression
+        if not LocationOnly and CTD_QTY_Expr:
+            try:
+                # eval(CTD_QTY_Expr, {"__builtins__": {}}, {})
+                evaluate(CTD_QTY_Expr)
+            except Exception as exc:
+                vldErr.append(svfromws_errorRecord(
+                    error_level=logging.ERROR,
+                    error_type="invalid-quantity-expression",
+                    error_message=f'{CTD_QTY_Expr} is invalid for CTD_QTY_Expr: {exc}',
+                    ))
+
+        # if not requiredFields['Both LocationOnly and CTD_QTY']:
+        #     fldName = 'CTD_QTY_Expr'
+        #     V = row[SprshtcolmnMap[fldName]]
+        #     rowErrs = True
+        #     resRec = UploadSAPResults(
+        #         errState = 'error',
+        #         errmsg = f'record is not marked LocationOnly and {str(V)} is invalid for {fldName}',
+        #         rowNum = SprshtRowNum
+        #         )
+        #     app_db.session.add(resRec)
+        #     app_db.session.commit()
+        # #endif is not LocationOnly and CTD_QTY_Expr is invalid
+
 
         # is there actually a valid org_id and Material combination?
         org_id = rowdict.get('org_id')
@@ -320,7 +347,10 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
             ModelFldName='WICSignore',
             ),
         }
-    
+
+# RESTARTHERERESTARTHERERESTARTHERE
+    wb = cExcelFile(fName)
+    ws = wb.active    
     SprshtRowNum=1
     nRowsAdded = 0
     nRowsNoMaterial = 0
@@ -328,125 +358,6 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
     numrows = ws.max_row
     reportEveryNRows = min(100, max(1, numrows//10))
 
-    for row in ws.iter_rows(min_row=SprshtRowNum+1, values_only=True):
-        SprshtRowNum += 1
-        if SprshtRowNum % reportEveryNRows == 0:
-            async_comm.set_async_comm_state(
-                reqid,
-                statecode = 'rdng-sprsht',
-                statetext = f'Reading Spreadsheet ... record {SprshtRowNum} of {numrows}<br><progress max="{ws.max_row}" value="{SprshtRowNum}"></progress>',
-                )
-
-
-#CCONTINUECONVERSIONHERECCONTINUECONVERSIONHERE
-            else:
-                rowErrs = False
-                requiredFields = {reqFld: False for reqFld in SprshtREQUIREDFLDS}
-                requiredFields['Both LocationOnly and CTD_QTY'] = False
-
-                MatChanged = False
-                SRec = ActualCounts()
-                for fldName, colNum in SprshtcolmnMap.items():
-                    if fldName in NOTdbFld_flags: continue
-                    # check/correct problematic data types
-                    usefld, V = cleanupfld(fldName, row[colNum], CountSprshtDateEpoch=CountSprshtDateEpoch).values()
-                    if (V is not None):
-                        if usefld:
-                            if   fldName == 'CountDate':
-                                setattr(SRec, fldName, V)
-                                requiredFields['CountDate'] = True
-                            elif fldName == 'Material':
-                                setattr(SRec, fldName, MatObj)
-                                requiredFields['Material'] = True
-                            elif fldName == 'Counter':
-                                setattr(SRec, fldName, V)
-                                requiredFields['Counter'] = True
-                            elif fldName == 'LOCATION':
-                                setattr(SRec, fldName, V)
-                                requiredFields['LOCATION'] = True
-                            elif fldName == 'LocationOnly':
-                                setattr(SRec, fldName, coerce_bool(V))
-                                requiredFields['Both LocationOnly and CTD_QTY'] = True
-                            elif fldName == 'CTD_QTY_Expr':
-                                setattr(SRec, fldName, V)
-                                requiredFields['Both LocationOnly and CTD_QTY'] = True
-                            elif fldName == 'TypicalContainerQty' \
-                            or fldName == 'TypicalPalletQty':
-                                if V == '' or V == None: V = 0
-                                if V != 0 and V != getattr(MatObj,fldName,0):
-                                    setattr(MatObj, fldName, V)
-                                    MatChanged = True
-                            else:
-                                if hasattr(SRec, fldName): setattr(SRec, fldName, V)
-                            # endif fldname
-                        else:   # usefld is false
-                            if fldName!='CTD_QTY_Expr':
-                                # we have to suspend judgement on CTD_QTY_Expr until last, because this could be a LocationOnly count
-                                rowErrs = True
-                                resRec = UploadSAPResults(
-                                    errState = 'error',
-                                    errmsg = f'{str(V)} is invalid for {fldName}',
-                                    rowNum = SprshtRowNum
-                                    )
-                                app_db.session.add(resRec)
-                                app_db.session.commit()
-                        #endif usefld
-                    #endif (V is not None)
-                # for each column
-
-                # now we determine if one of LocationOnly or CTD_QTY was given
-                if not requiredFields['Both LocationOnly and CTD_QTY']:
-                    fldName = 'CTD_QTY_Expr'
-                    V = row[SprshtcolmnMap[fldName]]
-                    rowErrs = True
-                    resRec = UploadSAPResults(
-                        errState = 'error',
-                        errmsg = f'record is not marked LocationOnly and {str(V)} is invalid for {fldName}',
-                        rowNum = SprshtRowNum
-                        )
-                    app_db.session.add(resRec)
-                    app_db.session.commit()
-                #endif is not LocationOnly and CTD_QTY_Expr is invalid
-
-                # are all required fields present?
-                AllRequiredPresent = True
-                for keyname, Prsnt in requiredFields.items():
-                    AllRequiredPresent = AllRequiredPresent and Prsnt
-                    if not Prsnt:
-                        rowErrs = True
-                        resRec = UploadSAPResults(
-                            errState = 'error',
-                            errmsg = f'{keyname} missing',
-                            rowNum = SprshtRowNum
-                            )
-                        app_db.session.add(resRec)
-                        app_db.session.commit()
-                    #endif keyname not Prsnt
-                #endfor keyname, Prsnt in requiredFields.items()
-
-                if not rowErrs:
-                    app_db.session.add(SRec)
-                    if MatChanged: app_db.session.add(MatObj)
-                    app_db.session.commit()
-                    resultString = f'{SRec.id}: {SRec.CountDate} / {SRec.Material.orgMaterialNum} / {SRec.Counter} / {SRec.LOCATION}'
-                    resultString += ' / LOCATION ONLY'  if SRec.LocationOnly else f' / Qty= {SRec.CTD_QTY_Expr}'
-                    resultString += ' (Typ Cont Qty/Typ Plt Qty also changed)' if MatChanged else ''
-                    resRec = UploadSAPResults(
-                        errState = 'success',
-                        errmsg = resultString,
-                        rowNum = SprshtRowNum
-                        )
-                    app_db.session.add(resRec)
-                    app_db.session.commit()
-                    nRowsAdded += 1
-                else:
-                    nRowsErrors += 1
-                #endif not rowErrs
-            # endif MatObj/not MatObj
-        else:
-            nRowsNoMaterial += 1
-        #endif not ignoreline
-    # endfor row in ws.iter_rows
 
     resRec_Total = UploadSAPResults(
         errState = 'nRowsTotal',
