@@ -349,14 +349,41 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
         }
 
 # RESTARTHERERESTARTHERERESTARTHERE
-    wb = cExcelFile(fName)
-    ws = wb.active    
+    wb = cExcelFile.load_from_file(filename=fName, read_only=True, data_only=True)
+    assert isinstance(wb, cExcelFile)
+    shtname = 'Counts'
+    CountSprshtDateEpoch = wb.epoch
+    if shtname in wb:
+        ws = wb[shtname]
+    else:
+        acomm = async_comm.set_async_comm_state(
+            reqid,
+            statecode = 'fatalerr',
+            statetext = f'This workbook does not contain a sheet named {shtname} in the correct format',
+            result = f'FAIL - no {shtname} sheet',
+            )
+        wb.close()
+        os.remove(fName)
+        return
+    #endif 'Counts' in wb
+
+
     SprshtRowNum=1
     nRowsAdded = 0
     nRowsNoMaterial = 0
     nRowsErrors = 0
     numrows = ws.max_row
     reportEveryNRows = min(100, max(1, numrows//10))
+
+    results = wb.save_to_SQLAlchemyModel(
+        ssnmaker=current_app.extensions['sqlalchemy'].sessionmaker,
+        TargetModel=ActualCounts,
+        WksheetName=shtname,
+        SprdsheetFlds=fld_definitions,
+        progress_interval=reportEveryNRows,
+        progress_callback=progress_callback,
+        validation_callback=validate_row,
+    )
 
 
     resRec_Total = UploadSAPResults(
