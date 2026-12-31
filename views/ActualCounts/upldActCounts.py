@@ -1,6 +1,9 @@
 import datetime, os, uuid
-from typing import Any
+from datetime import date
+from typing import Any, Dict, List
 from enum import Enum
+
+import logging
 
 from flask import (
     request, current_app,
@@ -15,13 +18,13 @@ from sqlalchemy import (
     select, delete,
     )
 
-from openpyxl import load_workbook
+# from openpyxl import load_workbook
 from openpyxl.utils.datetime import from_excel, WINDOWS_EPOCH
 
 from calvincTools.mathexpr_parser import evaluate
 from calvincTools.utils import (
     coerce_date, coerce_bool,
-    ExcelWorkbook_fileext,
+    cExcelFile, SprdsheetFldDescriptor, ExcelWorkbook_fileext, svfromws_errorRecord,
     checkTemplate_and_render,
     )
 
@@ -40,7 +43,8 @@ from models import (
 class FatalUploadError(Exception):
     pass
 
-def cleanupfld(fld, val, CountSprshtDateEpoch: Any = WINDOWS_EPOCH):
+# def cleanupfld(fld, val, CountSprshtDateEpoch: Any = WINDOWS_EPOCH):
+def cleanupfld(val, row_num, val_idx, row, mdlFld_to_sprshtCol_map ):
     """
     fld is the name of the field in the ActualCount or MaterialList table
     val is the value to be cleaned for insertion into the fld
@@ -49,6 +53,13 @@ def cleanupfld(fld, val, CountSprshtDateEpoch: Any = WINDOWS_EPOCH):
         cleanval is val in the correct type (if usefld==True)
     """
     cleanval = None
+
+    # find the field corresponding to the spreadsheet column index
+    fld = None
+    for k,v in mdlFld_to_sprshtCol_map.items():
+        if v == val_idx:
+            fld = k
+            break
 
     if   fld == 'CountDate':
         if isinstance(val,(datetime.date, datetime.datetime)):
@@ -107,7 +118,7 @@ def cleanupfld(fld, val, CountSprshtDateEpoch: Any = WINDOWS_EPOCH):
         usefld = True
         cleanval = val
 
-    return {'usefld':usefld, 'cleanval': cleanval}
+    return (usefld, cleanval)
 #end def cleanupfld
 
 def proc_UpActCountSprsheet_00InitUpld(reqid) -> None:
@@ -153,105 +164,42 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
         statetext = 'Reading Spreadsheet',
         )
 
-    NOTdbFld_flags = ['**NOTdbFld**',]
-
-    wb = load_workbook(filename=fName, read_only=True, data_only=True)
-    CountSprshtDateEpoch = wb.epoch
-    if 'Counts' in wb:
-        ws = wb['Counts']
-    else:
-        acomm = async_comm.set_async_comm_state(
-            reqid,
-            statecode = 'fatalerr',
-            statetext = 'This workbook does not contain a sheet named Counts in the correct format',
-            result = 'FAIL - no Counts sheet',
-            )
-        wb.close()
-        os.remove(fName)
-        return
-    #endif 'Counts' in wb
-
-    SprshtcolmnNames = ws[1]
-    SprshtREQUIREDFLDS = ['Material','CountDate','Counter','LOCATION']
-        # LocationOnly/CTD_QTY_Expr handled separately since at least one must be present and both can be
-    SprshtcolmnMap = {}
-    Sprsht_SSName_TableName_map = {
-            'CountDate': 'CountDate',
-            'Counter': 'Counter',
-            'LOCATION': 'LOCATION',
-            'org_id': 'org_id',
-            'Material': 'Material',
-            'LocationOnly': 'LocationOnly',
-            'CTD_QTY_Expr': 'CTD_QTY_Expr',
-            'Typ Cntner Qty': 'TypicalContainerQty',
-            'Typ Plt Qty': 'TypicalPalletQty',
-            'Notes': 'Notes',
-            'PKGID_Desc': 'PKGID_Desc',
-            'TAGQTY': 'TAGQTY',
-            'Poss Not Rcvd': 'FLAG_PossiblyNotRecieved',
-            'Mvmt Dur Ct': 'FLAG_MovementDuringCount',
-            'WICSignore': NOTdbFld_flags[0],
-            }
-    for col in SprshtcolmnNames:
-        if col.value in Sprsht_SSName_TableName_map:
-            colkey = Sprsht_SSName_TableName_map[str(col.value)]
-            # has this col.value already been mapped?
-            if (colkey in SprshtcolmnMap and SprshtcolmnMap[colkey] is not None):
-                # yes, that's a problem
-                async_comm.set_async_comm_state(
-                    reqid,
-                    statecode = 'fatalerr',
-                    statetext = f'SAP Spreadsheet has bad header row - More than one column named {col.value}.  See Calvin to fix this.',
-                    result = 'FAIL - bad spreadsheet',
-                    )
-                wb.close()
-                os.remove(fName)
-                return
-            else:
-                assert col.column is not None, f"Column {col.value} has no column index"
-                SprshtcolmnMap[colkey] = col.column - 1
-            # endif previously mapped
-        #endif col.value in SAP_SSName_TableName_map
-    #endfor col in SAPcolmnNames
-
-    HeaderGood = all([(reqFld in SprshtcolmnMap) for reqFld in SprshtREQUIREDFLDS])
-    if not HeaderGood:
-        MissingRequiredFields = [reqFld for reqFld in SprshtREQUIREDFLDS if reqFld not in SprshtcolmnMap]
-        async_comm.set_async_comm_state(
-            reqid,
-            statecode = 'fatalerr',
-            statetext = f'Counts worksheet has bad header row - missing columns {MissingRequiredFields}.  See Calvin to fix this.',
-            result = 'FAIL - bad spreadsheet',
-            )
-        wb.close()
-        os.remove(fName)
-        return
-
-    SprshtRowNum=1
-    nRowsAdded = 0
-    nRowsNoMaterial = 0
-    nRowsErrors = 0
-    numrows = ws.max_row
-    reportEveryNRows = min(100, max(1, numrows//10))
-
-    for row in ws.iter_rows(min_row=SprshtRowNum+1, values_only=True):
-        SprshtRowNum += 1
-        if SprshtRowNum % reportEveryNRows == 0:
+    def progress_callback(row_num, numrows):
+            statetext = f'Reading Spreadsheet ... record {row_num} of {numrows}<br><progress max="{numrows}" value="{row_num}"></progress>',
             async_comm.set_async_comm_state(
                 reqid,
                 statecode = 'rdng-sprsht',
-                statetext = f'Reading Spreadsheet ... record {SprshtRowNum} of {numrows}<br><progress max="{ws.max_row}" value="{SprshtRowNum}"></progress>',
+                statetext = statetext,
+                result = 'IN-PROGRESS',
                 )
 
-        ignoreline = any([ 
-                        all([   # you mean WICSignore -- say it !!??!!
-                             NOTdbFld_flags[0] in SprshtcolmnMap, 
-                             row[SprshtcolmnMap[NOTdbFld_flags[0]]]
-                             ]),
-                        row[SprshtcolmnMap['Material']] is None
-                    ])
-        if not ignoreline:
-            matlnum = cleanupfld('Material', row[SprshtcolmnMap['Material']])['cleanval']
+    def skip_row(rowdict) -> bool:
+        # Determine if the current row should be skipped based on certain conditions
+        # hopefully, rowdict contains WICSIgnore
+        return rowdict.get('WICSIgnore') in [True, 'True', 'TRUE', 'true', 1]
+
+    def validate_row(rowdict) -> List[svfromws_errorRecord]:
+        # Implement any additional row validation logic here
+        # Return True if the row is valid, False otherwise
+        # check that either LocationOnly or CTD_QTY_Expr is present
+        vldErr = []
+        
+        # is one of LocationOnly or CTD_QTY_Expr present?
+        if not rowdict.get('LocationOnly') and not rowdict.get('CTD_QTY_Expr'):
+            vldErr.append(svfromws_errorRecord(
+                error_level=logging.ERROR,
+                error_type="required-fld",
+                error_message='Either LocationOnly or CTD_QTY_Expr must be present',
+                ))
+
+# RSETARTHERERESTARTHERE        
+        # is org_id given or Material unique if org_id is not provided
+        if not rowdict.get('org_id') and not rowdict.get('Material'):
+            vldErr.append(svfromws_errorRecord(
+                error_level=logging.ERROR,
+                error_type="required-fld",
+                error_message='Either org_id must be given or Material must be unique',
+                ))
             # if no org given, check that Material unique.
             if Sprsht_SSName_TableName_map['org_id'] not in SprshtcolmnMap:
                 spshtorg = None
@@ -293,7 +241,7 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
                     # endif foundrec is not None
                 #endif spshtorg is None
             #endif MatKount > 1
-
+            
             if MatObj is None:
                 if not err_already_handled:
                     nRowsErrors += 1
@@ -304,6 +252,89 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
                         )
                     app_db.session.add(resRec)
                     app_db.session.commit()
+
+        return vldErr
+
+    
+    SSFD = SprdsheetFldDescriptor
+    fld_definitions:Dict[str, SprdsheetFldDescriptor] = {
+        'CountDate': SSFD(
+            ModelFldName='CountDate',
+            RequiredFld=True,
+            AllowedTypes=(date, int, ),
+            CleanProc=cleanupfld,
+            ),
+        'Counter': SSFD(
+            ModelFldName='Counter',
+            RequiredFld=True,
+            ),
+        'LOCATION': SSFD(
+            ModelFldName='LOCATION',
+            RequiredFld=True,
+            ),
+        'org_id': SSFD(
+            ModelFldName='org_id',
+            AllowedTypes=(int,),
+            ),
+        'Material': SSFD(
+            ModelFldName='Material',
+            RequiredFld=True,
+            ),
+        'LocationOnly': SSFD(
+            ModelFldName='LocationOnly',
+            AllowedTypes=(bool, int, ),
+            ),
+        'CTD_QTY_Expr': SSFD(
+            ModelFldName='CTD_QTY_Expr',
+            CleanProc=cleanupfld,
+            ),
+        'Typ Cntner Qty': SSFD(
+            ModelFldName='TypicalContainerQty',
+            ),
+        'Typ Plt Qty': SSFD(
+            ModelFldName='TypicalPalletQty',
+            ),
+        'Notes': SSFD(
+            ModelFldName='Notes',
+            ),
+        'PKGID_Desc': SSFD(
+            ModelFldName='PKGID_Desc',
+            ),
+        'TAGQTY': SSFD(
+            ModelFldName='TAGQTY',
+            ),
+        'Poss Not Rcvd': SSFD(
+            ModelFldName='FLAG_PossiblyNotRecieved',
+            AllowedTypes=(bool, int, ),
+            ),
+        'Mvmt Dur Ct': SSFD(
+            ModelFldName='FLAG_MovementDuringCount',
+            AllowedTypes=(bool, int, ),
+            ),
+        'WICSignore': SSFD(
+            # OK, how do I _REALLY_ handle an info-only sprsht col?
+            ModelFldName='WICSignore',
+            ),
+        }
+    
+    SprshtRowNum=1
+    nRowsAdded = 0
+    nRowsNoMaterial = 0
+    nRowsErrors = 0
+    numrows = ws.max_row
+    reportEveryNRows = min(100, max(1, numrows//10))
+
+    for row in ws.iter_rows(min_row=SprshtRowNum+1, values_only=True):
+        SprshtRowNum += 1
+        if SprshtRowNum % reportEveryNRows == 0:
+            async_comm.set_async_comm_state(
+                reqid,
+                statecode = 'rdng-sprsht',
+                statetext = f'Reading Spreadsheet ... record {SprshtRowNum} of {numrows}<br><progress max="{ws.max_row}" value="{SprshtRowNum}"></progress>',
+                )
+
+
+#CCONTINUECONVERSIONHERECCONTINUECONVERSIONHERE
             else:
                 rowErrs = False
                 requiredFields = {reqFld: False for reqFld in SprshtREQUIREDFLDS}
