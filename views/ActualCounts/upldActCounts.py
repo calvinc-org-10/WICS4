@@ -164,6 +164,8 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
         statetext = 'Reading Spreadsheet',
         )
 
+    WICSIgnore_sprshtcolname = 'WICSignore'
+    
     def progress_callback(row_num, numrows):
             statetext = f'Reading Spreadsheet ... record {row_num} of {numrows}<br><progress max="{numrows}" value="{row_num}"></progress>',
             async_comm.set_async_comm_state(
@@ -176,7 +178,7 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
     def skip_row(rowdict) -> bool:
         # Determine if the current row should be skipped based on certain conditions
         # hopefully, rowdict contains WICSIgnore
-        return rowdict.get('WICSIgnore') in [True, 'True', 'TRUE', 'true', 1]
+        return rowdict.get(WICSIgnore_sprshtcolname) in [True, 'True', 'TRUE', 'true', 1]
 
     def validate_row(rowdict) -> List[svfromws_errorRecord]:
         # Implement any additional row validation logic here
@@ -204,18 +206,6 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
                     error_type="invalid-quantity-expression",
                     error_message=f'{CTD_QTY_Expr} is invalid for CTD_QTY_Expr: {exc}',
                     ))
-
-        # if not requiredFields['Both LocationOnly and CTD_QTY']:
-        #     fldName = 'CTD_QTY_Expr'
-        #     V = row[SprshtcolmnMap[fldName]]
-        #     rowErrs = True
-        #     resRec = UploadSAPResults(
-        #         errState = 'error',
-        #         errmsg = f'record is not marked LocationOnly and {str(V)} is invalid for {fldName}',
-        #         rowNum = SprshtRowNum
-        #         )
-        #     app_db.session.add(resRec)
-        #     app_db.session.commit()
         # #endif is not LocationOnly and CTD_QTY_Expr is invalid
 
 
@@ -342,9 +332,9 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
             ModelFldName='FLAG_MovementDuringCount',
             AllowedTypes=(bool, int, ),
             ),
-        'WICSignore': SSFD(
+        WICSIgnore_sprshtcolname: SSFD(
             # OK, how do I _REALLY_ handle an info-only sprsht col?
-            ModelFldName='WICSignore',
+            ModelFldName=WICSIgnore_sprshtcolname,
             ),
         }
 
@@ -377,6 +367,7 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
         progress_interval=reportEveryNRows,
         progress_callback=progress_callback,
         validation_callback=validate_row,
+        skiprow_condition_callback=skip_row,
     )
 
     # TODO: use results.data to update Material records as needed
