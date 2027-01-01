@@ -367,11 +367,6 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
         return
     #endif 'Counts' in wb
 
-
-    SprshtRowNum=1
-    nRowsAdded = 0
-    nRowsNoMaterial = 0
-    nRowsErrors = 0
     numrows = ws.max_row
     reportEveryNRows = min(100, max(1, numrows//10))
 
@@ -385,11 +380,48 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
         validation_callback=validate_row,
     )
 
+    # TODO: use results.data to update Material records as needed
+    
+    # old code relies on results being in UploadSAPResults. Load that table up so that code can continue to function correctly
+    # This ensures that any subsequent code that expects UploadSAPResults to be populated will still function correctly
+    # TODO: Find another way to integrate the results with the existing workflow without relying on UploadSAPResults
+    
+    for err in getattr(results, 'errors', []):
+        app_db.session.add(UploadSAPResults(
+            errState = 'error',
+            errmsg = err.error_message,
+            rowNum = err.row_number
+        ))
+    app_db.session.commit()
 
+    for row in getattr(results, 'data', []):
+        SRec = row
+        # SprshtRowNum = row.get('SprshtRowNum') - TODO: get save_to_listdict to save this
+        resultString = f'{SRec.get('id')}: {SRec.get('CountDate')} / {SRec.get('Material').get('orgMaterialNum')} / {SRec.get('Counter')} / {SRec.get('LOCATION')}'
+        resultString += ' / LOCATION ONLY'  if SRec.get('LocationOnly') else f' / Qty= {SRec.get('CTD_QTY_Expr')}'
+        # resultString += ' (Typ Cont Qty/Typ Plt Qty also changed)' if MatChanged else ''
+        resRec = UploadSAPResults(
+            errState = 'success',
+            errmsg = resultString,
+            # rowNum = SprshtRowNum,
+            rowNum = 0
+            )
+        app_db.session.add(resRec)
+    app_db.session.commit()
+    
+    # Update counters based on results
+    nRowsTotal = getattr(results, 'nWorksheetRows', 0)
+    nRowsAdded = getattr(results, 'nProcessedRows', 0)
+    nRowsNoMaterial = getattr(results, 'nRowsSkippedByMissingData', 0)
+    nRowsErrors = max(
+        getattr(results, 'nRowsSkippedByValidation', 0),
+        len(getattr(results, 'errors', []))
+        )
+    nRowsSkipped = getattr(results, 'nRowsSkippedByCallback', 0)
     resRec_Total = UploadSAPResults(
         errState = 'nRowsTotal',
         errmsg = '',
-        rowNum = SprshtRowNum
+        rowNum = nRowsTotal
         )
     resRec_Added = UploadSAPResults(
         errState = 'nRowsAdded',
@@ -406,7 +438,12 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
         errmsg = '',
         rowNum = nRowsNoMaterial
         )
-    app_db.session.add_all([resRec_Total, resRec_Added, resRec_Errors, resRec_Ignored])
+    resRec_Skipped = UploadSAPResults(
+        errState = 'nRowsSkipped',
+        errmsg = '',
+        rowNum = nRowsSkipped
+        )
+    app_db.session.add_all([resRec_Total, resRec_Added, resRec_Errors, resRec_Ignored, resRec_Skipped])
     app_db.session.commit()
 
     # close and kill temp files
