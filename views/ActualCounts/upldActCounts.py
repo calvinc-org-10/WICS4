@@ -28,7 +28,7 @@ from calvincTools.utils import (
     checkTemplate_and_render,
     )
 
-from database import app_db
+from database import (app_db, app_sessionmaker, )
 from models import (
     UploadSAPResults, ActualCounts, MaterialList,
     async_comm,
@@ -348,7 +348,6 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
             ),
         }
 
-# RESTARTHERERESTARTHERERESTARTHERE
     wb = cExcelFile.load_from_file(filename=fName, read_only=True, data_only=True)
     assert isinstance(wb, cExcelFile)
     shtname = 'Counts'
@@ -370,8 +369,8 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
     numrows = ws.max_row
     reportEveryNRows = min(100, max(1, numrows//10))
 
-    results = wb.save_to_SQLAlchemyModel(
-        ssnmaker=current_app.extensions['sqlalchemy'].sessionmaker,
+    ws_save_results = wb.save_to_SQLAlchemyModel(
+        ssnmaker=app_sessionmaker(),
         TargetModel=ActualCounts,
         WksheetName=shtname,
         SprdsheetFlds=fld_definitions,
@@ -386,7 +385,7 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
     # This ensures that any subsequent code that expects UploadSAPResults to be populated will still function correctly
     # TODO: Find another way to integrate the results with the existing workflow without relying on UploadSAPResults
     
-    for err in getattr(results, 'errors', []):
+    for err in getattr(ws_save_results, 'errors', []):
         app_db.session.add(UploadSAPResults(
             errState = 'error',
             errmsg = err.error_message,
@@ -394,10 +393,10 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
         ))
     app_db.session.commit()
 
-    for row in getattr(results, 'data', []):
+    for row in getattr(ws_save_results, 'data', []):
         SRec = row
         # SprshtRowNum = row.get('SprshtRowNum') - TODO: get save_to_listdict to save this
-        resultString = f'{SRec.get('id')}: {SRec.get('CountDate')} / {SRec.get('Material').get('orgMaterialNum')} / {SRec.get('Counter')} / {SRec.get('LOCATION')}'
+        resultString = f'{SRec.get('id')}: {SRec.get('CountDate')} / {SRec.get('org_id')}:{SRec.get('Material')} / {SRec.get('Counter')} / {SRec.get('LOCATION')}'
         resultString += ' / LOCATION ONLY'  if SRec.get('LocationOnly') else f' / Qty= {SRec.get('CTD_QTY_Expr')}'
         # resultString += ' (Typ Cont Qty/Typ Plt Qty also changed)' if MatChanged else ''
         resRec = UploadSAPResults(
@@ -410,14 +409,14 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
     app_db.session.commit()
     
     # Update counters based on results
-    nRowsTotal = getattr(results, 'nWorksheetRows', 0)
-    nRowsAdded = getattr(results, 'nProcessedRows', 0)
-    nRowsNoMaterial = getattr(results, 'nRowsSkippedByMissingData', 0)
+    nRowsTotal = getattr(ws_save_results, 'nWorksheetRows', 0)
+    nRowsAdded = getattr(ws_save_results, 'nProcessedRows', 0)
+    nRowsNoMaterial = getattr(ws_save_results, 'nRowsSkippedByMissingData', 0)
     nRowsErrors = max(
-        getattr(results, 'nRowsSkippedByValidation', 0),
-        len(getattr(results, 'errors', []))
+        getattr(ws_save_results, 'nRowsSkippedByValidation', 0),
+        len(getattr(ws_save_results, 'errors', []))
         )
-    nRowsSkipped = getattr(results, 'nRowsSkippedByCallback', 0)
+    nRowsSkipped = getattr(ws_save_results, 'nRowsSkippedByCallback', 0)
     resRec_Total = UploadSAPResults(
         errState = 'nRowsTotal',
         errmsg = '',
@@ -471,6 +470,38 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
         raise FatalUploadError(statetext)
     # endif statecode != 'fatalerr'
 # proc_UpActCountSprsheet_01ReadSheet
+
+def proc_UpActCountSprsheet_50_PresentResults(reqid:Any) -> Dict[str, Any]:
+        summary_errstates = [
+            'nRowsTotal',
+            'nRowsAdded',
+            'nRowsErrors',
+            'nRowsIgnored',
+            'nRowsSkipped',
+            ]
+        stmt = select(UploadSAPResults).where(UploadSAPResults.errState.in_(summary_errstates))
+        QSet = app_db.session.execute(stmt).scalars().all()
+        SprshtRowNum =      getattr([rec for rec in QSet if rec.errState == 'nRowsTotal'][0],'rowNum', 0)
+        nRowsAdded =        getattr([rec for rec in QSet if rec.errState == 'nRowsAdded'][0],'rowNum', 0)
+        nRowsErrors =       getattr([rec for rec in QSet if rec.errState == 'nRowsErrors'][0],'rowNum', 0)
+        nRowsNoMaterial =   getattr([rec for rec in QSet if rec.errState == 'nRowsIgnored'][0],'rowNum', 0)
+
+        stmt = select(UploadSAPResults).where(UploadSAPResults.errState.not_in(summary_errstates)).order_by(UploadSAPResults.rowNum)
+        UplResults = app_db.session.execute(stmt).scalars().all()
+        cntext = {
+            'dummyForm': FlaskForm(),       # for getting csrf_token
+            'reqid': reqid,
+            'UplResults':UplResults,
+            'ResultStats': {
+                'nRowsRead': SprshtRowNum - 1,
+                    # -1 because header doesn't count
+                'nRowsAdded': nRowsAdded ,
+                'nRowsNoMaterial': nRowsNoMaterial,
+                'nRowsErrors': nRowsErrors,
+                },
+            }
+
+        return cntext
 
 def proc_UpActCountSprsheet_99_FinalProc(reqid:Any) -> None:
     async_comm.set_async_comm_state(
@@ -543,27 +574,7 @@ def fnUploadActCountSprsht():
             retinfo = make_response(jsonify(acomm_dict))
             return retinfo
         elif client_phaseEnum == PhaseEnum.WANT_RESULTS:
-            stmt = select(UploadSAPResults).where(UploadSAPResults.errState.in_(['nRowsTotal','nRowsAdded','nRowsErrors','nRowsIgnored']))
-            QSet = app_db.session.execute(stmt).scalars().all()
-            SprshtRowNum =      getattr([rec for rec in QSet if rec.errState == 'nRowsTotal'][0],'rowNum', 0)
-            nRowsAdded =        getattr([rec for rec in QSet if rec.errState == 'nRowsAdded'][0],'rowNum', 0)
-            nRowsErrors =       getattr([rec for rec in QSet if rec.errState == 'nRowsErrors'][0],'rowNum', 0)
-            nRowsNoMaterial =   getattr([rec for rec in QSet if rec.errState == 'nRowsIgnored'][0],'rowNum', 0)
-
-            stmt = select(UploadSAPResults).where(UploadSAPResults.errState.not_in(['nRowsTotal','nRowsAdded','nRowsErrors','nRowsIgnored'])).order_by(UploadSAPResults.rowNum)
-            UplResults = app_db.session.execute(stmt).scalars().all()
-            cntext = {
-                'dummyForm': FlaskForm(),       # for getting csrf_token
-                'reqid': reqid,
-                'UplResults':UplResults,
-                'ResultStats': {
-                    'nRowsRead': SprshtRowNum - 1,
-                        # -1 because header doesn't count
-                    'nRowsAdded': nRowsAdded ,
-                    'nRowsNoMaterial': nRowsNoMaterial,
-                    'nRowsErrors': nRowsErrors,
-                    },
-                }
+            cntext = proc_UpActCountSprsheet_50_PresentResults(reqid)
             templt = 'ActualCounts/frm_uploadCountEntry_Success.html'
             return checkTemplate_and_render(templt, **cntext)
         elif client_phaseEnum == PhaseEnum.CLEANUP_FAILURE:
