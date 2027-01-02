@@ -57,7 +57,7 @@ def cleanupfld(val, row_num, val_idx, row, mdlFld_to_sprshtCol_map ):
     # find the field corresponding to the spreadsheet column index
     fld = None
     for k,v in mdlFld_to_sprshtCol_map.items():
-        if v == val_idx:
+        if v[0] == val_idx:
             fld = k
             break
 
@@ -67,7 +67,7 @@ def cleanupfld(val, row_num, val_idx, row, mdlFld_to_sprshtCol_map ):
             cleanval = val
         elif isinstance(val,int):
             usefld = True
-            cleanval = from_excel(val, epoch=WINDOWS_EPOCH)
+            cleanval = from_excel(val)
         else:
             usefld = True
             cleanval = coerce_date(val)
@@ -178,7 +178,9 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
     def skip_row(rowdict) -> bool:
         # Determine if the current row should be skipped based on certain conditions
         # hopefully, rowdict contains WICSIgnore
-        return rowdict.get(WICSIgnore_sprshtcolname) in [True, 'True', 'TRUE', 'true', 1]
+        WICSignore = rowdict.get(WICSIgnore_sprshtcolname)
+        
+        return WICSignore in [True, 'True', 'TRUE', 'true', 1]
 
     def validate_row(rowdict) -> List[svfromws_errorRecord]:
         # Implement any additional row validation logic here
@@ -270,6 +272,11 @@ def proc_UpActCountSprsheet_01ReadSheet(reqid: Any, fName: str) -> None:
                     ))
             # endif not err_already_handled
         # endif MatObj is None
+
+        # before returning, if we have a valid MatObj, store its id in the record data
+        # NOTE: if Python changes so that rowdict is no longer a reference to the actual row being processed, this assignment may need to be updated
+        if MatObj is not None and not vldErr:
+            rowdict['Material_id'] = MatObj.id
 
         # if we've made it here and vldErr is empty, validation succeeded
 
